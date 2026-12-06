@@ -9,7 +9,8 @@ import { zstdDecompress } from 'node:zlib'
 
 import { HttpsProxyAgent } from 'https-proxy-agent'
 import WebSocket from 'ws'
-import { getGlobalDispatcher, ProxyAgent } from 'undici'
+import { getGlobalDispatcher } from 'undici'
+import { createModelSseProxyPool } from './model-sse-proxy-pool.js'
 
 const execFileAsync = promisify(execFile)
 const decompressZstd = promisify(zstdDecompress)
@@ -274,24 +275,16 @@ async function fetchInCodexScope(scope, fetchBeforeScope, input, init) {
       // below fetch, not in a competing HTTP implementation ahead of it.
       if (!route.url || init?.dispatcher) response = await fetchBeforeScope(input, init)
       else {
-        const proxy = new ProxyAgent(route.url)
         const signal = init?.signal ?? input?.signal
-        const abort = () => { void proxy.destroy(signal.reason).catch(() => {}) }
-        signal?.addEventListener('abort', abort, { once: true })
-        if (signal?.aborted) abort()
         const fallback = getGlobalDispatcher()
         const dispatcher = { dispatch(options, handler) {
           // A middleware may hand the request to a local service. Do not send
           // that service through the external proxy or claim its upstream route.
           if (String(options.origin) !== target.origin) return fallback.dispatch(options, handler)
           scopedOptions.onRoute?.(route.source)
-          return proxy.dispatch(options, handler)
+          return scope.modelProxyPool.dispatch(route.url, options, handler, signal)
         } }
-        try { response = await fetchBeforeScope(input, { ...init, dispatcher }) }
-        finally {
-          signal?.removeEventListener('abort', abort)
-          void proxy.close().catch(() => {})
-        }
+        response = await fetchBeforeScope(input, { ...init, dispatcher })
       }
     } else response = await (route.url === undefined && !scopedOptions.standardHttps ? fetchBeforeScope(input, init) : proxyFetch(input, init, route.url, dedicatedProxy ? { ca: scopedOptions.modelSseCa } : {}))
   } catch (error) {
@@ -394,10 +387,12 @@ export async function withCodexNetwork(run, options = {}) {
     globalThis.fetch = scopedFetch
   }
   if (!requestFetch) activeScopes += 1
+  const temporaryModelProxyPool = requestFetch && !options.modelProxyPool ? createModelSseProxyPool() : undefined
   const scope = {
     options,
     allowedHosts: options.hosts ?? CODEX_HOSTS,
     resolved: new Map(),
+    modelProxyPool: options.modelProxyPool ?? temporaryModelProxyPool,
   }
   try {
     const fetch = requestFetch
@@ -405,6 +400,8 @@ export async function withCodexNetwork(run, options = {}) {
       : undefined
     return await networkScope.run(scope, () => requestFetch ? run(fetch) : run())
   } finally {
+    // Scope-only callers do not own a reusable pool; drain without cutting the body.
+    void temporaryModelProxyPool?.close()
     if (options.websocket && --activeWebSocketScopes === 0) {
       if (globalThis.WebSocket === scopedWebSocket) globalThis.WebSocket = baseWebSocket
       baseWebSocket = undefined
@@ -436,6 +433,7 @@ function classifyTransportError(error) {
 const elapsedBucket = elapsed => elapsed < 1_000 ? 'under-1s' : elapsed < 5_000 ? '1-5s' : elapsed < 15_000 ? '5-15s' : 'over-15s'
 
 export function createCodexNetworkTransport(options = {}) {
+  const modelProxyPool = options.modelProxyPool ?? createModelSseProxyPool({ onProtocol: options.onModelProxyProtocol })
   const attempts = new Map()
   const now = options.now ?? Date.now
   const evidence = createDiagnosticEvents({ now })
@@ -461,6 +459,7 @@ export function createCodexNetworkTransport(options = {}) {
       const explicitProxy = modelRequest ? (scoped.env ?? process.env)[MODEL_SSE_PROXY_ENV]?.trim() : undefined
       const value = await withCodexNetwork(operation, {
         ...scoped,
+        modelProxyPool: modelRequest ? modelProxyPool : undefined,
         modelSseProxy: explicitProxy,
         onRoute: source => { route = source; routed = true; connection.onRoute?.(source) },
         transformResponse(response, target) {
@@ -492,6 +491,7 @@ export function createCodexNetworkTransport(options = {}) {
   }
   return Object.freeze({
     run,
+    dispose: () => modelProxyPool.destroy(),
     // The SDK consumes the HTTP response and throws its own error on rejection.
     refreshOAuth: (operation, signal) => run('oauth', operation, { hosts: OAUTH_HOSTS, signal, observeHttpFailure: true }),
     beginModelAttempt: () => createModelAttempt({ now, publish: value => remember('model', { ...value, ...(value.status === 'failed' && value.networkFailure ? { code: classifyTransportError({ code: value.networkFailure.match(/\[([A-Z_]+)/)?.[1] }) } : {}) }) }),

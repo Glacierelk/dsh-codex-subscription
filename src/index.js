@@ -181,7 +181,12 @@ export function apply(ctx, config = {}) {
   if (!process.env.NODE_TEST_CONTEXT) diagnosticLog.attach(dshHomePath('state', 'codex-subscription', 'diagnostic-log.jsonl'))
   diagnosticLog.info('plugin', `loaded ${PACKAGE_VERSION}`, `DSH ${hostDshVersion() ?? 'unknown'}, node ${process.version}, ${process.platform}`)
   setAuthFailureLogger((message, detail) => diagnosticLog.error('auth', message, detail))
-  const network = createCodexNetworkTransport()
+  const network = createCodexNetworkTransport({
+    onModelProxyProtocol: ({ socketId, protocol, requestNumber }) => {
+      diagnosticLog.info('model-connection', `protocol=${protocol} connection=${socketId} request=${requestNumber}`)
+    },
+  })
+  ctx.effect(() => () => network.dispose(), 'codex-subscription: model SSE proxy pool')
   const diagnosticOperations = createDiagnosticOperations()
   ctx.effect(() => ctx.on?.('tools/result', (exec, result) => diagnosticOperations.tool(exec, result)), 'codex-subscription: operation evidence')
   const originalImages = new OriginalImageStore()
