@@ -137,6 +137,9 @@ const settingsFields = {
   [ACCOUNT_FAILOVER_FIELD]: z.boolean().default(DEFAULT_ACCOUNT_FAILOVER),
   [CUSTOM_INSTRUCTIONS_FIELD]: z.string().max(CUSTOM_INSTRUCTIONS_LIMIT).default(''),
   subagentDefaultModel: z.transform(z.string().max(80), normalizeSubagentModel).default(''),
+  subagentAutoAdapter: z.boolean(),
+  subagentPreferGlobal: z.boolean(),
+  subagentGlobalPath: z.string().max(4096),
   [CONNECTOR_ACCOUNT_FIELD]: z.string().max(MAX_CONNECTOR_ACCOUNT_LENGTH).default(DEFAULT_CONNECTOR_ACCOUNT),
   sessionConnectors: z.boolean().default(false),
   childConnectors: z.boolean().default(false),
@@ -230,8 +233,9 @@ export function apply(ctx, config = {}) {
   let resolveAuth = async () => undefined
   let subagentBackend
   const subagentCli = createSubagentCli({ profile: () => ctx.get?.('profileContext') })
+  const inspectRuntime = () => inspectSubagentRuntime(undefined, subagentCli, process.platform, settings.get())
   const runtimeManagement = createRuntimeManagement({
-    inspect: () => inspectSubagentRuntime(undefined, subagentCli),
+    inspect: inspectRuntime,
     cli: subagentCli,
     active: () => subagentBackend?.activeCount() ?? 0,
     selectDsh: async () => { if (subagentBackend) await subagentBackend.select('dsh'); else await settings.update({ subagentBackend: 'dsh' }) },
@@ -248,7 +252,7 @@ export function apply(ctx, config = {}) {
   })
   const subagentCatalog = createOfficialModelCatalog({
     subagent: true,
-    nativeVersion: () => inspectSubagentRuntime(undefined, subagentCli).version,
+    nativeVersion: () => inspectRuntime().version,
     getAuth: options => resolveAuth(options),
     readCredential: options => store.read(PROVIDER, options),
     baseModels: () => baseProvider.getModels(),
@@ -576,7 +580,7 @@ export function apply(ctx, config = {}) {
       withAccount: network.withAccount,
       refresh: provider.auth.oauth.refresh,
       resolveProxy: opts => network.resolveProxyForAccount(opts),
-      loadRuntime: () => loadSubagentRuntime({ cli: subagentCli }),
+      loadRuntime: () => loadSubagentRuntime({ cli: subagentCli, settings: settings.get() }),
       maintenance: runtimeManagement.blocked,
       defaults: subagentDefaults,
       parentSpeed,
@@ -999,7 +1003,7 @@ export function apply(ctx, config = {}) {
     tasks,
     checkSkydive: process.platform === 'win32' ? createSkydiveProbe(settings) : undefined,
     inspectSubagent: () => {
-      const runtime = inspectSubagentRuntime(undefined, subagentCli)
+      const runtime = inspectRuntime()
       return {
         adapter: !!runtime.adapterInstalled, present: !!runtime.present,
         installed: !!runtime.installed, version: /^\d+\.\d+\.\d+[\w.-]{0,60}$/.test(runtime.version) ? runtime.version : undefined,

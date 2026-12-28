@@ -166,6 +166,13 @@ function buildPreferencePatch(payload) {
     }
     patch[CONNECTOR_ACCOUNT_FIELD] = id
   }
+  if (['subagentAutoAdapter', 'subagentPreferGlobal', 'subagentGlobalPath'].some(key => Object.hasOwn(payload ?? {}, key))) {
+    const { subagentAutoAdapter, subagentPreferGlobal, subagentGlobalPath } = payload
+    if (typeof subagentAutoAdapter !== 'boolean' || typeof subagentPreferGlobal !== 'boolean' ||
+        typeof subagentGlobalPath !== 'string' || subagentGlobalPath.length > 4096 || /[\x00-\x1f]/u.test(subagentGlobalPath) ||
+        (subagentPreferGlobal && !subagentGlobalPath.trim())) return { error: publicError('invalid-input', 'Invalid runtime preferences') }
+    Object.assign(patch, { subagentAutoAdapter, subagentPreferGlobal, subagentGlobalPath: subagentGlobalPath.trim() })
+  }
   if (Object.hasOwn(payload ?? {}, 'subagentDefaultModel')) {
     if (normalizeSubagentModel(payload.subagentDefaultModel) !== payload.subagentDefaultModel) {
       return { error: publicError('internal', 'Invalid subtask model') }

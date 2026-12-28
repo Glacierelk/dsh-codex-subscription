@@ -73,8 +73,8 @@ async function installAdapter(target, version, run) {
   }
 }
 
-export async function prepareAdapter(resolve, version, run = execute) {
-  if (process.env.DSH_CODEX_AUTO_PREPARE_ADAPTER !== '1') return
+export async function prepareAdapter(resolve, version, run = execute, enabled = process.env.DSH_CODEX_AUTO_PREPARE_ADAPTER === '1') {
+  if (!enabled) return
   if (!validVersion(version)) throw Error('Unsupported DSH host version')
   const existing = selectAdapter(resolve, version)
   if (existing) return existing
