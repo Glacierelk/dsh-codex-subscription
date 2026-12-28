@@ -82,7 +82,7 @@ import { watchSkydive } from './skydive-tool.js'
 import { createSkydiveProbe } from './windows-skydive.js'
 import { createSubagentBackendSwitcher, createSubscriptionSubagent, loadSubagentRuntime, presetEntries, subagentConfigListener } from './subagent-backend.js'
 import { createSubagentCli } from './subagent-cli.js'
-import { createSubagentDefaults, normalizeSubagentModel } from './subagent-defaults.js'
+import { createSubagentDefaults, normalizeSubagentModel, readModelSelection } from './subagent-defaults.js'
 import { hostDshVersion, inspectSubagentRuntime } from './subagent-runtime.js'
 import { createCompactionBridge } from './subscription-compaction.js'
 import { createSubscriptionConnection } from './subscription-connection.js'
@@ -257,7 +257,7 @@ export function apply(ctx, config = {}) {
   const subagentDefaults = createSubagentDefaults({
     readSettings: settings.get,
     catalog: subagentCatalog,
-    modelSelection: () => ctx.get?.('subagentModelSelection')?.current(),
+    modelSelection: () => readModelSelection(ctx.get?.('subagentModelSelection')),
     projections: () => ctx.get?.('sessionProjections'),
   })
   const resolveAgent = () => ctx.get?.('agents')?.currentInitiator?.()
