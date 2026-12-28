@@ -1,13 +1,14 @@
 import { createRequire } from 'node:module'
-import { readFileSync, realpathSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { inspectCodexCli } from './subagent-cli.js'
 import { compareVersions, declaresDshCompatibility } from './dsh-compatibility.js'
+import { prepareAdapter, selectAdapter, SUBAGENT_RUNTIME_PACKAGE } from './subagent-adapter.js'
 
-export const SUBAGENT_RUNTIME_PACKAGE = '@deepseek-ai/dsh-subagent-codex'
+export { SUBAGENT_RUNTIME_PACKAGE }
 const require = createRequire(import.meta.url)
 const execute = promisify(execFile)
 
@@ -34,30 +35,61 @@ export function matchingSubagentRuntimeVersion(resolve = require.resolve) {
   return declaresDshCompatibility(require('../package.json'), version) ? version : undefined
 }
 
-// Resolve the official component's own CLI dependency on each inspection. Keep
-// an existing, newer profile-owned CLI, but never require a duplicate install.
-// Never search PATH or a desktop application's private files.
+// DSH_CODEX_GLOBAL_CLI accepts an absolute @openai/codex package.json or bin/codex.js.
+function globalCli(platform) {
+  const path = process.env.DSH_CODEX_GLOBAL_CLI
+  if (!path || !isAbsolute(path)) return
+  try {
+    const manifest = basename(path) === 'package.json' ? path : join(dirname(dirname(path)), 'package.json')
+    const cli = inspectCodexCli(manifest, platform)
+    if (!cli || (path !== manifest && path !== cli.wrapper)) return
+    if (realpathSync(manifest) !== manifest || realpathSync(cli.wrapper) !== cli.wrapper || !statSync(cli.wrapper).isFile()) return
+    return { ...cli, source: 'global' }
+  } catch {}
+}
+
+function chooseCli(resolve, manifestPath, cli, platform) {
+  const global = globalCli(platform)
+  if (global) return global
+  let bundled
+  try {
+    // Private installs omit optional native binaries. Keep the host CLI as fallback.
+    const anchor = manifestPath ?? resolve(`${SUBAGENT_RUNTIME_PACKAGE}/package.json`)
+    bundled = inspectCodexCli(createRequire(anchor).resolve('@openai/codex/package.json'), platform)
+  } catch {}
+  const dedicated = cli?.inspect()
+  return dedicated?.installed && (!bundled || compareVersions(dedicated.version, bundled.version) > 0)
+    ? { version: dedicated.version, wrapper: dedicated.wrapper, source: 'profile' }
+    : bundled && { ...bundled, source: 'dsh' }
+}
+
 export function inspectSubagentRuntime(resolve = require.resolve, cli, platform = process.platform) {
   try {
-    const manifestPath = resolve(`${SUBAGENT_RUNTIME_PACKAGE}/package.json`)
-    const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
     const hostVersion = matchingSubagentRuntimeVersion(resolve)
-    if (hostVersion === undefined || manifest.version !== hostVersion) return { installed: false, present: true }
-    let bundled
-    try { bundled = inspectCodexCli(createRequire(manifestPath).resolve('@openai/codex/package.json'), platform) } catch {}
-    const dedicated = cli?.inspect()
-    const chosen = dedicated?.installed && (!bundled || compareVersions(dedicated.version, bundled.version) > 0)
-      ? { version: dedicated.version, wrapper: dedicated.wrapper, source: 'profile' }
-      : bundled && { ...bundled, source: 'dsh' }
+    let manifestPath
+    if (process.env.DSH_CODEX_AUTO_PREPARE_ADAPTER === '1') {
+      const adapter = selectAdapter(resolve, hostVersion)
+      if (!adapter) return { installed: false, present: false }
+      if (!adapter.privateCache) manifestPath = adapter.manifestPath
+    } else {
+      manifestPath = resolve(`${SUBAGENT_RUNTIME_PACKAGE}/package.json`)
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+      if (hostVersion === undefined || manifest.version !== hostVersion) return { installed: false, present: true }
+    }
+    const chosen = chooseCli(resolve, manifestPath, cli, platform)
     return { installed: Boolean(chosen), present: true, adapterInstalled: true, ...chosen }
   } catch { return { installed: false } }
 }
 
 export async function loadSubagentRuntime({ resolve = require.resolve, cli, run = execute, importModule = url => import(url), platform = process.platform } = {}) {
-  const runtime = inspectSubagentRuntime(resolve, cli, platform)
-  if (!runtime.installed) throw new Error('Codex subtask runtime is not prepared')
-  const entry = resolve(SUBAGENT_RUNTIME_PACKAGE)
-  const providerRequire = createRequire(entry)
+  const adapter = process.env.DSH_CODEX_AUTO_PREPARE_ADAPTER === '1'
+    ? await prepareAdapter(resolve, matchingSubagentRuntimeVersion(resolve), run)
+    : undefined
+  const runtime = adapter
+    ? chooseCli(resolve, adapter.privateCache ? undefined : adapter.manifestPath, cli, platform)
+    : inspectSubagentRuntime(resolve, cli, platform)
+  if (!runtime?.wrapper) throw new Error('Codex subtask runtime is not prepared')
+  const entry = adapter?.entry ?? resolve(SUBAGENT_RUNTIME_PACKAGE)
   const { wrapper, version } = runtime
   let transport
   try {
@@ -69,7 +101,7 @@ export async function loadSubagentRuntime({ resolve = require.resolve, cli, run 
   } catch { throw new Error('Codex subtask runtime is incomplete; prepare it for this platform') }
   const [official, { JsonRpcLineTransport: Transport }] = await Promise.all([
     importModule(pathToFileURL(entry).href),
-    importModule(pathToFileURL(providerRequire.resolve('@deepseek-ai/dsh-sdk-protocol')).href),
+    importModule(pathToFileURL(adapter?.protocol ?? createRequire(entry).resolve('@deepseek-ai/dsh-sdk-protocol')).href),
   ])
   // Standalone Codex does not enable a Windows sandbox by default. Prefer the
   // official desktop's MXC isolation; unsupported machines retain Codex's own
