@@ -192,6 +192,7 @@ function buildPreferencePatch(payload) {
 }
 
 export function createSubscriptionRpcHandler({
+  nativeMonitor,
   tasks, inspectSubagent, checkSkydive,
   recoveryImages, liveSession,
   previousAccount,
@@ -503,6 +504,11 @@ export function createSubscriptionRpcHandler({
     'subagent/check': () => ok(inspectSubagent?.() ?? null),
     'skydive/check': (_payload, signal) => rpcAction(signal, async () => ok(await checkSkydive?.(signal) ?? 'unknown'),
       () => ok('unknown')),
+    'activity/native': p => ok(nativeMonitor?.read(p?.sessionId) ?? []),
+    'activity/native-badges': p => ok(nativeMonitor?.badges(p?.ids) ?? []),
+    'activity/native-result': p => ok(nativeMonitor?.result(p?.sessionId, p?.id) ?? ''),
+    'activity/native-stop': p => ok(typeof p?.sessionId === 'string' && liveSession?.(p.sessionId)?.id === p.sessionId
+      && nativeMonitor?.cancel(p.sessionId, p.id) === true),
     'activity/status': payload => {
       const id = payload?.sessionId
       const task = tasks?.read(id)

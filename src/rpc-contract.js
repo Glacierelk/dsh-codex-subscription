@@ -14,6 +14,7 @@ export const RPC_ENDPOINTS = Object.freeze([
   'predictions/generate', 'predictions/models',
   'runtime/status', 'runtime/install', 'runtime/remove', 'runtime/cancel',
   'storage/originals', 'activity/web', 'subagent/check', 'activity/status', 'image/recover', 'activity/cancel-wait',
+  'activity/native', 'activity/native-badges', 'activity/native-stop', 'activity/native-result',
   'persistent/status', 'persistent/wake', 'skydive/check',
   'storage/status', 'storage/clear-forecast',
   'voice/start', 'voice/stop', 'voice/status', 'voice/playback', 'voice/preview', 'voice/catalog',

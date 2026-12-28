@@ -83,6 +83,7 @@ import { createSkydiveProbe } from './windows-skydive.js'
 import { createSubagentBackendSwitcher, createSubscriptionSubagent, loadSubagentRuntime, presetEntries, subagentConfigListener } from './subagent-backend.js'
 import { createSubagentCli } from './subagent-cli.js'
 import { createSubagentDefaults, normalizeSubagentModel, readModelSelection } from './subagent-defaults.js'
+import { createNativeMonitor, installNativeActivityBridge } from './subagent-activity.js'
 import { hostDshVersion, inspectSubagentRuntime } from './subagent-runtime.js'
 import { createCompactionBridge } from './subscription-compaction.js'
 import { createSubscriptionConnection } from './subscription-connection.js'
@@ -262,6 +263,7 @@ export function apply(ctx, config = {}) {
   })
   const resolveAgent = () => ctx.get?.('agents')?.currentInitiator?.()
   const tasks = createTaskMonitor()
+  const nativeMonitor = createNativeMonitor()
   const persistent = createPersistentPreset({ catalog: modelCatalog, resolveAgent })
   const ultra = createUltraExecutionPreset({
     tasks,
@@ -287,7 +289,15 @@ export function apply(ctx, config = {}) {
   })
   let remoteControl
   onProxyChanged = () => { connection.dispose({ drain: true }); network.drainModelProxyPool(); void remoteControl?.resetAccount?.().catch(() => {}) }
-  ctx.on('subagent/start', event => tasks.child(event, true))
+  ctx.on('subagent/start', event => {
+    tasks.child(event, true)
+    if (event.local || !nativeMonitor.ownsRunning(event.parentSessionId, event.id)) return
+    try {
+      const events = ctx.get('sessions')?.get(event.parentSessionId)?.snapshotEvents()
+      const entry = events?.findLast(e => e.type === 'subagent/catalog' && e.data?.childId === event.id)
+      nativeMonitor.name(event.parentSessionId, event.id, entry?.data?.name)
+    } catch { /* A missing display name must not affect delegation. */ }
+  })
   ctx.on('subagent/end', event => tasks.child(event, false))
   const requestAccountBySession = new Map()
   // The settings surface edits DSH's own default model instead of keeping a
@@ -553,6 +563,7 @@ export function apply(ctx, config = {}) {
 
   ctx.inject(['subagents', 'subprocess', 'sandboxPolicy'], scoped => {
     const instance = createSubscriptionSubagent({
+      nativeMonitor,
       ctx: scoped,
       nativeHome: dshHomePath('state', 'codex-subscription', 'native-subagent'),
       resolveAuth,
@@ -576,6 +587,8 @@ export function apply(ctx, config = {}) {
       },
     })
     scoped.subagents.registerProvider(instance.provider)
+    scoped.effect(() => installNativeActivityBridge(scoped.subagents, nativeMonitor, message => scoped.logger.warn(message)),
+      'codex-subscription: external activity')
     const switcher = createSubagentBackendSwitcher({
       entries: () => [...scoped.loader.entries(), ...presetEntries(scoped)],
       prepare: instance.prepare,
@@ -977,6 +990,7 @@ export function apply(ctx, config = {}) {
   })
 
   const subscriptionHandler = createSubscriptionRpcHandler({
+    nativeMonitor,
     previousAccount: () => previousAccount,
     quotaProbe,
     accountEpoch: () => accountTransitionEpoch,

@@ -2,7 +2,8 @@ import { TaskActivity } from './client-task-activity.jsx'
 import { SleepCounter } from './client-sleep.jsx'
 import { SoundOutput } from './client-sound.jsx'
 import { soundConversationNode } from './sound-output.js'
-import { useLayoutEffect, useRef } from 'react'
+import { createNativeActivity, createNativeBadgeStore, nativeAction, nativeBadgeView, nativeTime, nativeUsageText } from './client-native-activity.js'
+import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createSketchSessionRegistry, createSketchWorkspaceRegistry } from './sketch-session-state.js'
 import { withComposerSession, openComposerSession, createSessionOpeners } from './client-session-compat.js'
 import { ComposerImagePreviews, MessageImagePreviews, IMAGE_PREVIEWS_CSS } from './client-image-previews.jsx'
@@ -48,7 +49,14 @@ function ComposerRight(props) {
   const { sessionId, optionsMenu } = props
   const activity = useRef(null)
   useLayoutEffect(() => () => optionsMenu.clearSession(sessionId), [optionsMenu, sessionId])
-  return <><TaskActivity activity={activity} key={props.sessionId} {...props} /><SleepCounter {...props} /><CodexComposerQuota {...props} activity={activity} /><VoiceCallButton {...props} /><CodexSpeedShortcut {...props} /></>
+  return <>
+    {props.available && sessionId && <NativeButton key={'native:' + sessionId} {...props} />}
+    <TaskActivity activity={activity} key={sessionId} {...props} />
+    <SleepCounter {...props} />
+    <CodexComposerQuota {...props} activity={activity} />
+    <VoiceCallButton {...props} />
+    <CodexSpeedShortcut {...props} />
+  </>
 }
 
 export function apply(ctx) {
@@ -77,6 +85,8 @@ export function apply(ctx) {
     return () => tag.remove()
   }, 'codex-subscription: style')
   const rpc = createSubscriptionRpcClient(ctx.get('connection').rpc, incidents)
+  const nativeActivity = createNativeActivity(rpc)
+  installNativeBadges(ctx, rpc)
   const preference = createPreferenceController(rpc)
   const sessionPreferences = createSessionPreferenceController(rpc)
   const optionsMenu = createModelOptionsMenu()
@@ -148,6 +158,7 @@ export function apply(ctx) {
       available: sessions.subagentAddress(sessionId) === undefined,
       preference,
       rpc: rpc,
+      nativeActivity,
       t,
       openSettings: subscriptionSettingsOpener(ctx),
       directory: (scopedDirectories ?? rootDirectories).directoryFor(sessionId).store,
@@ -320,4 +331,144 @@ export function apply(ctx) {
     name: 'tool.call.toolview', key: 'codex_image_generate', locale: NS,
     inject: imageProps,
   }, CodexImageToolRow, incidents)
+}
+
+const nativeButtonStyle = {
+  font: 'inherit', fontSize: 12, cursor: 'pointer', color: 'inherit', background: 'transparent',
+  border: '1px solid color-mix(in srgb,currentColor 22%,transparent)', borderRadius: 7, padding: '4px 9px',
+}
+const nativeDetailStyle = { fontSize: 12, opacity: 0.8 }
+const cliSources = { global: '全局', profile: '专用', dsh: '捆绑' }
+
+function NativeRow({ row, rpc, sessionId, refresh, time, error }) {
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  const [preview, setPreview] = useState('')
+  const quiet = !row.end && time - row.last >= 60000
+  const color = error && !row.end ? '#888' : row.status === '失败' ? '#df6357'
+    : quiet ? '#cd8d22' : row.status === '已取消' ? '#888' : row.end ? '#269d76' : '#428cec'
+  const usage = nativeUsageText(row)
+  async function act(stop) {
+    if (stop && !window.confirm('仅终止此 Codex 子任务？\n' + row.label)) return
+    setBusy(true)
+    setMessage('')
+    try {
+      const answer = await nativeAction(rpc, sessionId, row.id, stop)
+      if (stop) {
+        if (!answer) setMessage('无法取消，任务可能已结束')
+        refresh()
+      } else setPreview(answer || '没有可显示的文本结果')
+    } catch {
+      setMessage('请求未确认，请刷新状态')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return <article style={{ padding: '12px 0', borderTop: '1px solid color-mix(in srgb,currentColor 14%,transparent)', overflowWrap: 'anywhere' }}>
+    <div style={{ display: 'flex', alignItems: 'baseline', gap: 7 }}>
+      <span style={{ color }}>●</span>
+      <strong style={{ flex: 1 }}>{row.name || row.label}</strong>
+      <span style={{ fontVariantNumeric: 'tabular-nums' }}>{nativeTime((row.end || time) - row.start)}</span>
+    </div>
+    {row.name && <div>{row.label}</div>}
+    <div style={nativeDetailStyle}>
+      {[row.model, row.effort, row.version && 'CLI ' + row.version, row.version && cliSources[row.source]].filter(Boolean).join(' · ')}
+    </div>
+    <div style={{ margin: '5px 0', fontWeight: 550 }}>
+      {error && !row.end ? '连接中断 · 下方为上次状态' : row.status || row.phase}
+      {row.issue && ' · ' + row.issue}
+      {quiet && !error && ' · ' + Math.floor((time - row.last) / 1000) + ' 秒无新活动'}
+    </div>
+    <div style={nativeDetailStyle}>
+      {row.calls} 次工具调用{usage && ' · ' + usage}
+      {!row.end && ' · 最近 ' + new Date(row.last).toLocaleTimeString()}
+    </div>
+    <div style={{ marginTop: 7 }}>
+      {!row.end && <button type="button" style={nativeButtonStyle} disabled={busy || row.stopping || error}
+        onClick={() => act(true)}>{row.stopping ? '取消中…' : '终止任务'}</button>}
+      {row.status === '完成' && <button type="button" style={nativeButtonStyle} disabled={busy}
+        onClick={() => preview ? setPreview('') : act(false)}>{preview ? '收起结果' : '结果预览'}</button>}
+      {message && <span role="alert">{message}</span>}
+      {preview && <div style={{ whiteSpace: 'pre-wrap', maxHeight: 240, overflow: 'auto', padding: 8 }}>{preview}</div>}
+    </div>
+    <details style={{ marginTop: 6, fontSize: 12 }}>
+      <summary style={{ cursor: 'pointer' }}>活动记录</summary>
+      {row.events.map((event, i) => <div key={i}>{new Date(event.at).toLocaleTimeString()} {event.text}</div>)}
+      {!!row.end && <div>{new Date(row.end).toLocaleTimeString()} {row.status}</div>}
+    </details>
+  </article>
+}
+
+function NativeButton({ rpc, sessionId, nativeActivity }) {
+  const subscribe = useCallback(fn => nativeActivity.subscribe(sessionId, fn), [nativeActivity, sessionId])
+  const { rows, loading, time, error } = useSyncExternalStore(subscribe, () => nativeActivity.read(sessionId))
+  const refresh = () => nativeActivity.refresh(sessionId)
+  const dialog = useRef(null)
+  const [open, setOpen] = useState(false)
+  const active = rows.filter(row => !row.end)
+  const count = active.length
+  const label = 'Codex 子任务' + (error ? ' · 状态不可用' : count ? ' · ' + count + ' 个运行中'
+    : rows[0]?.status === '失败' ? ' · 最近任务失败' : '')
+  return <>
+    <button type="button" className="codexActivityButton" style={{ position: 'relative', flexShrink: 0 }}
+      title={label} aria-label={label} aria-expanded={open} aria-haspopup="dialog"
+      onClick={() => { refresh(); setOpen(true); dialog.current.showModal() }}>
+      <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6"
+        strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <rect x="7" y="1.8" width="6" height="4.7" rx="1.3" />
+        <path d="M10 6.5V10M4.5 13.5V11a1 1 0 0 1 1-1h9a1 1 0 0 1 1 1v2.5" />
+        <rect x="1.8" y="13.5" width="5.4" height="4.7" rx="1.2" />
+        <rect x="12.8" y="13.5" width="5.4" height="4.7" rx="1.2" />
+      </svg>
+      {count > 0 && !error && <sup aria-hidden="true" style={{
+        position: 'absolute', top: -3, right: -3, display: 'grid', placeItems: 'center', padding: '0 2px',
+        boxSizing: 'border-box', height: 12, minWidth: 12, borderRadius: 7, background: '#2563eb',
+        color: '#fff', font: '600 9px/12px system-ui', pointerEvents: 'none',
+      }}>{count}</sup>}
+    </button>
+    <dialog ref={dialog} aria-label="Codex 子任务" onClose={() => setOpen(false)}
+      onClick={event => { if (event.target === dialog.current) dialog.current.close() }}
+      style={{ margin: 'auto', padding: 0, border: '1px solid #8886', borderRadius: 14, width: 'min(420px,92vw)',
+        maxHeight: '78dvh', overflowY: 'auto', background: 'var(--color-bg,Canvas)',
+        color: 'var(--color-text,CanvasText)', boxShadow: '0 12px 50px #0003' }}>
+      {open && <section style={{ fontSize: 13, lineHeight: 1.6, padding: '12px 16px', textAlign: 'left', minWidth: 0 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+          <strong style={{ flex: 1, fontSize: 15 }}>Codex 子任务</strong>
+          <button type="button" style={nativeButtonStyle} onClick={refresh}>刷新</button>
+          <button type="button" style={nativeButtonStyle} onClick={() => dialog.current.close()}>关闭</button>
+        </div>
+        <div role="status" style={nativeDetailStyle}>
+          {error ? '状态暂不可用 · 正在重连' : loading ? '正在连接…' : count + ' 运行中 · 当前会话 · 本次服务启动以来'}
+        </div>
+        {!error && !loading && !rows.length && <p>暂无 Codex 独立子任务。派发后这里会自动更新。</p>}
+        {[...active, ...rows.filter(row => row.end)].map(row =>
+          <NativeRow key={row.id} row={row} rpc={rpc} sessionId={sessionId} refresh={refresh} time={time} error={error} />)}
+      </section>}
+    </dialog>
+  </>
+}
+
+function installNativeBadges(ctx, rpc) {
+  ctx.inject(['betterSidebar'], scope => scope.effect(() => {
+    const sidebar = scope.get('betterSidebar')
+    if (typeof sidebar?.registerAgentCardBadge !== 'function') return () => {}
+    const store = createNativeBadgeStore(rpc)
+    function CodexBadge({ sessionId }) {
+      const subscribe = useCallback(fn => store.subscribe(sessionId, fn), [sessionId])
+      const view = nativeBadgeView(useSyncExternalStore(subscribe, () => store.read(sessionId)))
+      if (!view) return null
+      return <span title={view.title} aria-label={view.title} style={{
+        display: 'inline-block', fontSize: 10, lineHeight: 1, fontVariantNumeric: 'tabular-nums',
+        fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: view.color,
+      }}>{view.text}</span>
+    }
+    try {
+      const unregister = sidebar.registerAgentCardBadge({ id: 'codex-subscription-status', Component: CodexBadge })
+      return () => { store.dispose(); unregister() }
+    } catch {
+      store.dispose()
+      console.warn('Codex task badges unavailable; use the composer button')
+      return () => {}
+    }
+  }, 'Codex subscription: task card status'))
 }
