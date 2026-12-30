@@ -83,6 +83,7 @@ import { createDirectSkydive, skydiveAnswer } from './skydive-direct.js'
 import { watchSkydive } from './skydive-tool.js'
 import { createSkydiveProbe } from './windows-skydive.js'
 import { createSubagentBackendSwitcher, createSubscriptionSubagent, loadSubagentRuntime, presetEntries, subagentConfigListener } from './subagent-backend.js'
+import { installMixedRouting } from './subagent-routing.js'
 import { createSubagentCli } from './subagent-cli.js'
 import { createSubagentDefaults, normalizeSubagentModel, readModelSelection } from './subagent-defaults.js'
 import { createNativeMonitor, installNativeActivityBridge } from './subagent-activity.js'
@@ -139,6 +140,7 @@ const settingsFields = {
   [ACCOUNT_FAILOVER_FIELD]: z.boolean().default(DEFAULT_ACCOUNT_FAILOVER),
   [CUSTOM_INSTRUCTIONS_FIELD]: z.string().max(CUSTOM_INSTRUCTIONS_LIMIT).default(''),
   subagentDefaultModel: z.transform(z.string().max(80), normalizeSubagentModel).default(''),
+  subagentNativeFallback: z.boolean().default(true),
   subagentAutoAdapter: z.boolean(),
   subagentPreferGlobal: z.boolean(),
   subagentGlobalPath: z.string().max(4096),
@@ -607,6 +609,10 @@ export function apply(ctx, config = {}) {
     })
     // Web presets mount their scoped tool rows lazily, after the settings page.
     const unconfigure = scoped.on('internal/config', subagentConfigListener(switcher), { global: true })
+    scoped.effect(() => installMixedRouting(scoped.subagents, instance.provider, switcher,
+      () => scoped.get('subagentModelSelection')?.allowedRoutes?.(), message => scoped.logger.warn(message),
+      () => settings.get().subagentNativeFallback !== false),
+      'codex-subscription: route explicit non-Codex subtasks to spawn')
     let requested = 'dsh'
     const select = async (mode, options) => {
       requested = mode

@@ -395,6 +395,8 @@ export default {
   "accountAtLaunch": "Общий при запуске",
   "accountUnavailable": "Аккаунт недоступен",
   "inferenceActive": "Текущий",
+  "runtimeNativeFallback": "Использовать DSH для моделей вне Codex",
+  "runtimeNativeFallbackHint": "Если явно выбран другой провайдер, подзадачу выполняет DSH.",
   "runtimeAutoAdapter": "Подбирать адаптер по версии DSH",
   "runtimeAutoHint": "Если подходящего адаптера нет, скачать его из npm в отдельный кэш.",
   "runtimeGlobalCli": "Предпочитать глобальный Codex CLI",

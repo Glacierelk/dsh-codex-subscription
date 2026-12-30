@@ -80,6 +80,7 @@ export function globalCli(platform, path) {
 export function runtimePreferences(settings = {}) {
   const envPath = process.env.DSH_CODEX_GLOBAL_CLI || ''
   return {
+    subagentNativeFallback: settings.subagentNativeFallback !== false,
     subagentAutoAdapter: settings.subagentAutoAdapter ?? (process.env.DSH_CODEX_AUTO_PREPARE_ADAPTER === '1'),
     subagentPreferGlobal: settings.subagentPreferGlobal ?? Boolean(envPath),
     subagentGlobalPath: settings.subagentGlobalPath ?? envPath,

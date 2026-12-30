@@ -28,6 +28,7 @@ test('settings round trip through the controller, RPC and profile update; explic
     return controller
   }
   const first = await open()
+  assert.equal(first.getSnapshot().subagentNativeFallback, true)
   assert.equal(first.getSnapshot().subagentAutoAdapter, true)
   assert.equal(first.getSnapshot().subagentPreferGlobal, true)
   assert.equal(first.getSnapshot().subagentRuntimeInherited, true)
@@ -38,11 +39,15 @@ test('settings round trip through the controller, RPC and profile update; explic
   assert.equal(await first.set({ subagentAutoAdapter: 'yes' }), undefined)
   assert.equal(await first.set({ ...off, subagentPreferGlobal: true, subagentGlobalPath: 'relative' }), undefined)
   assert.deepEqual(profile, off)
-  assert.equal(await first.set({ ...off, subagentAutoAdapter: true }), true)
+  assert.equal(await first.set({ subagentNativeFallback: 'false' }), undefined)
+  assert.equal(await first.set({ ...off, subagentAutoAdapter: true, subagentNativeFallback: false }), true)
   first.dispose()
   delete process.env.DSH_CODEX_AUTO_PREPARE_ADAPTER
   delete process.env.DSH_CODEX_GLOBAL_CLI
   const reopened = await open()
+  assert.equal(reopened.getSnapshot().subagentNativeFallback, false)
+  assert.equal(await reopened.set({ subagentNativeFallback: true }), true)
+  assert.equal(profile.subagentNativeFallback, true)
   assert.equal(reopened.getSnapshot().subagentAutoAdapter, true)
   assert.equal(reopened.getSnapshot().subagentPreferGlobal, false)
   reopened.dispose()

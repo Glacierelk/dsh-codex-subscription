@@ -59,6 +59,7 @@ import { readCapabilitySettings, CUSTOM_CONTEXT_OVERRIDES_FIELD } from './capabi
 
 function runtimeFields(value) {
   return {
+    subagentNativeFallback: value?.subagentNativeFallback !== false,
     subagentAutoAdapter: value?.subagentAutoAdapter === true,
     subagentPreferGlobal: value?.subagentPreferGlobal === true,
     subagentGlobalPath: typeof value?.subagentGlobalPath === 'string' ? value.subagentGlobalPath : '',

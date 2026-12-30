@@ -223,6 +223,7 @@ function RuntimePreferences({ preference, snapshot, t }) {
   const [draft, edit] = useState({})
   const [notice, notify] = useState('')
   const values = {
+    subagentNativeFallback: snapshot.subagentNativeFallback,
     subagentAutoAdapter: snapshot.subagentAutoAdapter,
     subagentPreferGlobal: snapshot.subagentPreferGlobal,
     subagentGlobalPath: snapshot.subagentGlobalPath,
@@ -239,6 +240,8 @@ function RuntimePreferences({ preference, snapshot, t }) {
     } else notify('runtimePrefsFailed')
   }
   return <div className="codexCustomInstructions">
+    <SwitchRow t={t} loaded title={t('runtimeNativeFallback')} hint={t('runtimeNativeFallbackHint')}
+      checked={values.subagentNativeFallback} disabled={disabled} onChange={subagentNativeFallback => change({ subagentNativeFallback })} />
     <SwitchRow t={t} loaded title={t('runtimeAutoAdapter')} hint={t('runtimeAutoHint')}
       checked={values.subagentAutoAdapter} disabled={disabled} onChange={subagentAutoAdapter => change({ subagentAutoAdapter })} />
     <SwitchRow t={t} loaded title={t('runtimeGlobalCli')} checked={values.subagentPreferGlobal}

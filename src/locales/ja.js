@@ -390,6 +390,8 @@ export default {
   "accountAtLaunch": "起動時の全体設定",
   "accountUnavailable": "利用できないアカウント",
   "inferenceActive": "現在",
+  "runtimeNativeFallback": "Codex 以外のモデルには DSH を使用",
+  "runtimeNativeFallbackHint": "他のプロバイダーを明示的に指定すると、DSH がサブタスクを実行します。",
   "runtimeAutoAdapter": "DSH のバージョンに自動対応",
   "runtimeAutoHint": "一致するアダプターがない場合は npm から専用キャッシュにダウンロードします。",
   "runtimeGlobalCli": "グローバルの Codex CLI を優先",

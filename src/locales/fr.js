@@ -395,6 +395,8 @@ export default {
   "accountAtLaunch": "Compte global au démarrage",
   "accountUnavailable": "Compte indisponible",
   "inferenceActive": "Actuel",
+  "runtimeNativeFallback": "Utiliser DSH pour les modèles hors Codex",
+  "runtimeNativeFallbackHint": "DSH exécute la sous-tâche si un autre fournisseur est explicitement choisi.",
   "runtimeAutoAdapter": "Adapter automatiquement à la version de DSH",
   "runtimeAutoHint": "Utiliser l’adaptateur correspondant ou le télécharger depuis npm dans un cache privé.",
   "runtimeGlobalCli": "Préférer le CLI Codex global",
